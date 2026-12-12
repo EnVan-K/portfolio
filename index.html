@@ -71,6 +71,15 @@
   .note .ans { margin-top: 6px; color: var(--good); font-weight: 800; }
   .note .why { color: var(--muted); font-size: .86rem; }
   .tag { display: inline-block; font-size: .72rem; font-weight: 800; border-radius: 99px; padding: 1px 8px; background: var(--soft); color: var(--muted); margin-right: 4px; vertical-align: 2px; }
+  .claim { display: block; width: 100%; margin-top: 6px; font: inherit; font-size: .8rem; font-weight: 900; border: 0; border-radius: 10px; padding: 7px 4px; background: linear-gradient(135deg, #ffd23f, #ffb020); color: #3a2a00; cursor: pointer; animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(255,190,40,.35); } }
+  .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+  .tr { border-radius: 14px; padding: 10px 6px; text-align: center; border: 1px solid var(--line); background: var(--panel); }
+  .tr .te { font-size: 2rem; line-height: 1.1; }
+  .tr b { display: block; font-size: .8rem; margin: 4px 0 2px; line-height: 1.25; }
+  .tr small { display: block; font-size: .72rem; color: var(--muted); line-height: 1.3; }
+  .tr.on { background: linear-gradient(180deg, #fff8e1, #fff); border-color: #ffd23f; }
+  .tr.off { opacity: .6; } .tr.off .te { filter: grayscale(1); }
   .foot { color: var(--muted); font-size: .82rem; text-align: center; margin-top: 18px; line-height: 1.6; }
   #loading { text-align: center; padding: 60px 0; font-weight: 800; color: var(--muted); }
   @media (prefers-color-scheme: dark) { body { background: var(--bg); } .ava { background: var(--panel); } .a.on { background: #2a2615; } }
@@ -98,7 +107,20 @@ $("loading").hidden = true;
 const P = await RP.pick({ title: "🎒 누구의 배움 기록을 볼까요?" });
 const NS = P.ns, W = window.Wallet(NS, "gift");
 
-// ── 게임마다 남긴 기록 읽기 (읽기만 함: 홈은 아무 기록도 바꾸지 않아요) ──
+const BAG = window.Wallet.bag(NS), WP = window.Wallet(NS, "portfolio");
+// 🏆 보물 목록 (얻는 곳 안내용) — 가방에 있는 것 + 아직 없는 것은 ❓
+const TROPHIES = [
+  ["racer:lic1", "🥉", "브론즈 면허 트로피", "🏁 레이싱 브론즈 면허"], ["racer:lic2", "🥈", "실버 면허 트로피", "🏁 레이싱 실버 면허"], ["racer:lic3", "🥇", "골드 면허 트로피", "🏁 레이싱 골드 면허"], ["racer:lic4", "🌈", "무지개 면허 트로피", "🏁 레이싱 무지개 면허"], ["racer:perfect", "🌟", "퍼펙트 트로피", "🏁 레이싱에서 다 맞히기"],
+  ["dgn:수학", "🐲", "분수 드래곤 트로피", "⚔️ 수학 던전 보스"], ["dgn:과학", "🧪", "실험 괴물 트로피", "⚔️ 과학 던전 보스"], ["dgn:사회", "🗿", "고대 석상 트로피", "⚔️ 사회 던전 보스"], ["dgn:국어", "📕", "마법책 대왕 트로피", "⚔️ 국어 던전 보스"], ["dgn:영어", "🐉", "알파벳 드래곤 트로피", "⚔️ 영어 던전 보스"], ["dgn:set", "👑", "던전 대왕 트로피", "⚔️ 선생님 던전 보스"],
+  ["raid:win", "🐉", "보스 레이드 승리 트로피", "🐉 보스 레이드 이기기"],
+];
+// 예전 기록으로 이미 얻은 트로피(레이싱 면허·정복한 던전)는 홈에서도 조용히 넣어 줌 — 게임을 다시 열지 않아도 선반에 보이게
+(() => { const pr = Store.load(NS + "profile", {}) || {}, dg = Store.load(NS + "dungeon", null), T = id => TROPHIES.find(t => t[0] === id);
+  [250, 700, 1400, 2400].forEach((min, i) => { const t = T("racer:lic" + (i + 1)); if ((pr.xp || 0) >= min) BAG.add(t[0], t[1], t[2], "racer", true); });
+  Object.entries((dg && dg.best) || {}).forEach(([k, b]) => { if (b && b.clears > 0) { const t = T("dgn:" + k) || T("dgn:set"); BAG.add(t[0], t[1], t[2], "dungeon", true); } });
+})();
+function draw() {
+// ── 게임마다 남긴 기록 읽기 (홈이 기록을 바꾸는 건 학생이 「업적 보상 받기」를 누를 때뿐) ──
 const prof = Store.load(NS + "profile", {}) || {};
 const town = Store.load(NS + "town", null);
 const dgn = Store.load(NS + "dungeon", null);
@@ -142,25 +164,31 @@ const masters = cards.filter(x => x.c.box >= 5).length;
 const wrongNow = cards.filter(x => x.c.wrong > 0 && x.c.box === 1).sort((a, b) => b.c.wrong - a.c.wrong);
 
 // 꾸준함: 코인을 받은 날 + 레이싱 달린 날
-const days = new Set([...LOG.filter(r => r[2] > 0 && r[1] !== "gift").map(r => new Date(r[0]).toDateString()), ...((prof.stats || {}).days || [])]).size;
+const days = new Set([...LOG.filter(r => r[2] > 0 && r[1] !== "gift" && r[1] !== "portfolio").map(r => new Date(r[0]).toDateString()), ...((prof.stats || {}).days || [])]).size;
 
-// ── 배움 업적 (여러 게임을 아우름 · 1단계는 보기만, 코인은 안 줌) ──
+// ── 배움 업적 (여러 게임을 아우름 · 이루면 「받기」: 코인 + 마을에 놓을 수 있는 메달) ──
 const nPlayed = Object.values(played).filter(Boolean).length;
-const ACH = [
-  ["🌱", "첫 코인", "아무 게임에서나 처음 정답", Math.min(earned, 1), 1],
-  ["🧭", "네 게임 탐험가", "레이싱·레이드·마을·던전 모두 해 보기", nPlayed, 4],
-  ["💰", "코인 500", "지금까지 번 코인 500", earned, 500],
-  ["💎", "코인 3000", "지금까지 번 코인 3000", earned, 3000],
-  ["🔁", "실수 극복", "틀렸던 문제를 다시 맞혀 📦3 이상으로 10개", overcame, 10],
-  ["⭐", "오래 기억", "⭐마스터 상자에 10문제", masters, 10],
-  ["📚", "골고루 박사", "다섯 과목 모두 3문제 이상 익히기", subj.filter(x => x.learned >= 3).length, subj.length || 5],
-  ["📅", "꾸준왕", "서로 다른 날 7일 공부", days, 7],
-  ["🥈", "실버 면허", "정답 레이싱 실버 면허", racer.xp, 700],
-  ["🏰", "2층 집", "배움 마을에 2층 집 짓기", town ? (town.house || 1) : 0, 3],
-  ["👑", "던전 정복", "지식 던전 보스 물리치기", dClears.length, 1],
-  ["🐉", "레이드 3일", "서로 다른 날 보스 레이드 3번", raidDays, 3],
+const ACH = [   // [id, 아이콘, 이름, 설명, 지금, 목표, 보상 코인]
+  ["first", "🌱", "첫 코인", "아무 게임에서나 처음 정답", Math.min(earned, 1), 1, 20],
+  ["explorer", "🧭", "네 게임 탐험가", "레이싱·레이드·마을·던전 모두 해 보기", nPlayed, 4, 100],
+  ["coin500", "💰", "코인 500", "지금까지 번 코인 500", earned, 500, 50],
+  ["coin3000", "💎", "코인 3000", "지금까지 번 코인 3000", earned, 3000, 150],
+  ["overcame", "🔁", "실수 극복", "틀렸던 문제를 다시 맞혀 📦3 이상으로 10개", overcame, 10, 80],
+  ["master", "⭐", "오래 기억", "⭐마스터 상자에 10문제", masters, 10, 80],
+  ["allsubj", "📚", "골고루 박사", "다섯 과목 모두 3문제 이상 익히기", subj.filter(x => x.learned >= 3).length, subj.length || 5, 100],
+  ["days7", "📅", "꾸준왕", "서로 다른 날 7일 공부", days, 7, 100],
+  ["silver", "🥈", "실버 면허", "정답 레이싱 실버 면허", racer.xp, 700, 60],
+  ["house3", "🏰", "2층 집", "배움 마을에 2층 집 짓기", town ? (town.house || 1) : 0, 3, 60],
+  ["dclear", "👑", "던전 정복", "지식 던전 보스 물리치기", dClears.length, 1, 60],
+  ["raid3", "🐉", "레이드 3일", "서로 다른 날 보스 레이드 3번", raidDays, 3, 80],
 ];
-const nAch = ACH.filter(a => a[3] >= a[4]).length;
+const ok = a => a[4] >= a[5], claimed = Store.load(NS + "ach", {}) || {};
+const nAch = ACH.filter(ok).length, nReady = ACH.filter(a => ok(a) && !claimed[a[0]]).length;
+const bag = BAG.list(), known = new Set(TROPHIES.map(t => t[0]));
+const shelf = [...TROPHIES.map(([id, e, n, hint]) => ({ id, e, n, hint, it: bag[id] })),
+  ...ACH.map(a => ({ id: "ach:" + a[0], e: a[1], n: a[2] + " 메달", hint: "📒 업적 「" + a[2] + "」 보상 받기", it: bag["ach:" + a[0]] })),
+  ...Object.entries(bag).filter(([id]) => !known.has(id) && !id.startsWith("ach:")).map(([id, it]) => ({ id, e: it.e, n: it.n, hint: "", it }))];
+const nTro = shelf.filter(x => x.it).length;
 
 const gameCard = (cls, em, title, on, lines) => `<div class="game ${cls}"><div class="em">${em}</div><b class="t">${title}</b>${on ? `<ul>${lines.map(l => `<li>${l}</li>`).join("")}</ul>` : `<div class="none">아직 안 해 봤어요<br>선생님 방에서 만나요!</div>`}</div>`;
 const L = lic(racer.xp);
@@ -196,8 +224,16 @@ $("app").innerHTML = `
       </div>
     </div>
     <div class="panel c12">
-      <h2>🏅 배움 업적 <small>${nAch}/${ACH.length} · 여러 게임을 합쳐서 세요</small></h2>
-      <div class="ach">${ACH.map(([i, t, d, v, goal]) => { const ok = v >= goal; return `<div class="a ${ok ? "on" : "off"}"><div class="ai">${i}</div><b>${t}${ok ? " ✅" : ""}</b><small>${d}</small><div class="bar"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div><small style="min-height:0;margin-top:3px">${Math.min(v, goal)}/${goal}</small></div>`; }).join("")}</div>
+      <h2>🏅 배움 업적 <small>${nAch}/${ACH.length} · 여러 게임을 합쳐서 세요${nReady ? ` · <b style="color:#c47a00">🎁 받을 보상 ${nReady}개</b>` : ""}</small></h2>
+      <div class="ach">${ACH.map(a => { const [id, i, t, d, v, goal, c] = a, done = ok(a), got = !!claimed[id];
+        return `<div class="a ${done ? "on" : "off"}"><div class="ai">${i}</div><b>${t}${got ? " ✅" : ""}</b><small>${d}</small><div class="bar"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div>
+          ${done && !got ? `<button class="claim" data-claim="${id}">🎁 받기 · 🪙${c} + ${i} 메달</button>` : `<small style="min-height:0;margin-top:3px">${got ? `받았어요 · 🪙${c} + 메달` : `${Math.min(v, goal)}/${goal} · 보상 🪙${c}`}</small>`}</div>`; }).join("")}</div>
+    </div>
+    <div class="panel c12">
+      <h2>🏆 내 보물 선반 <small>${nTro}/${shelf.length} · 다른 게임에서 얻은 트로피와 메달</small></h2>
+      <div class="shelf">${shelf.map(x => x.it ? `<div class="tr on" title="${esc(x.hint)}"><div class="te">${esc(x.it.e)}</div><b>${esc(x.it.n)}</b>${x.it.c > 1 ? `<small>×${x.it.c}</small>` : `<small>${new Date(x.it.at).toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" })}</small>`}</div>`
+        : `<div class="tr off"><div class="te">❓</div><b>???</b><small>${esc(x.hint)}</small></div>`).join("")}</div>
+      <p class="muted" style="font-size:.82rem;margin:8px 0 0">🏡 보물은 <b>배움 마을 → 내 집 꾸미기 → 🏆 내 보물</b>에서 마당에 무료로 놓을 수 있어요. 친구들과 TV에도 보여요!</p>
     </div>
     <div class="panel c6">
       <h2>📦 기억 상자 <small>네 게임의 기본 문제 ${cards.length}개</small></h2>
@@ -223,7 +259,19 @@ $("code").oninput = e => { e.target.value = e.target.value.replace(/\D/g, "").sl
 $("jf").onsubmit = e => { e.preventDefault(); const c = $("code").value;
   if (!/^\d{4}$/.test(c)) { $("jmsg").textContent = "방 번호는 숫자 4자리예요"; return; }
   location.href = RACE_URL + c; };
-window.__hub = { P, played, ACH, lv, earned, cards };
+document.querySelectorAll("[data-claim]").forEach(b => b.onclick = () => claim(b.dataset.claim, ACH));
+window.__hub = { P, played, ACH, lv, earned, cards, shelf };
+}
+// 업적 보상 받기: 한 번만 · 코인(번 코인으로 셈 → 배움 레벨에도) + 보물 가방에 메달
+function claim(id, ACH) {
+  const a = ACH.find(x => x[0] === id), got = Store.load(NS + "ach", {}) || {};
+  if (!a || got[id] || a[4] < a[5]) return;
+  got[id] = Date.now(); Store.save(NS + "ach", got);
+  WP.bonus("ach:" + id, a[6], "업적 " + a[2]);
+  BAG.add("ach:" + id, a[1], a[2] + " 메달", "portfolio");
+  draw(); window.Wallet.trophyToast(a[1], a[2] + " 메달", `🪙 ${a[6]} 코인도 받았어요 · 마을 집 마당에 놓을 수 있어요`);
+}
+draw();
 })();
 </script>
 </body>
